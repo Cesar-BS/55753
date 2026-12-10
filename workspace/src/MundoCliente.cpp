@@ -1,8 +1,7 @@
-// Mundo.cpp: implementation of the CMundo class.
-//
+// MundoCliente.cpp: implementation of the CMundoCliente class.
 //////////////////////////////////////////////////////////////////////
 #include <fstream>
-#include "Mundo.h"
+#include "MundoCliente.h"
 #include "glut.h"
 
 #include <unistd.h>
@@ -15,27 +14,30 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
+
+#define FIFO_COORD  "/tmp/FIFO_COORD"
+#define FIFO_TECLAS "/tmp/FIFO_TECLAS"
+
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
 
-CMundo::CMundo()
+CMundoCliente::CMundoCliente()
 {
-	Init();
-	fd_logger = -1;
 	puntos1=0;
 	puntos2=0;
-	
+	Init();
 }
 
-CMundo::~CMundo()
+CMundoCliente::~CMundoCliente()
 {
-if (fd_logger >= 0)
-    close(fd_logger);
-
+	close(fd_coord);                              // P4
+	close(fd_teclas);                             // P4
+	unlink(FIFO_TECLAS);                          // P4
+	munmap(pMemC, sizeof(DatosMemCompartida));
 }
 
-void CMundo::InitGL()
+void CMundoCliente::InitGL()
 {
 	//Habilitamos las luces, la renderizacion y el color de los materiales
 	glEnable(GL_LIGHT0);
@@ -45,10 +47,6 @@ void CMundo::InitGL()
 	
 	glMatrixMode(GL_PROJECTION);
 	gluPerspective( 40.0, 800/600.0f, 0.1, 150);
-	
-	fd_logger = open("/tmp/loggerfifo", O_WRONLY);
-if (fd_logger < 0)
-    perror("No se pudo abrir la tuberia (esta el logger en ejecucion?)");
 }
 
 void print(char *mensaje, int x, int y, float r, float g, float b)
@@ -88,7 +86,8 @@ void print(char *mensaje, int x, int y, float r, float g, float b)
 
 	glEnable( GL_DEPTH_TEST );
 }
-void CMundo::OnDraw()
+
+void CMundoCliente::OnDraw()
 {
 	//Borrado de la pantalla	
    	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -101,9 +100,6 @@ void CMundo::OnDraw()
 		0.0, 0.0, 0.0,      // hacia que punto mira  (0,0,0) 
 		0.0, 1.0, 0.0);      // definimos hacia arriba (eje Y)    
 
-	/////////////////
-	///////////
-	//		AQUI EMPIEZA MI DIBUJO
 	char cad[100];
 	sprintf(cad,"Jugador1: %d",puntos1);
 	print(cad,10,0,1,1,1);
@@ -119,18 +115,25 @@ void CMundo::OnDraw()
 	jugador2.Dibuja();
 	esfera.Dibuja();
 
-	/////////////////
-	///////////
-	//		AQUI TERMINA MI DIBUJO
-	////////////////////////////
-
 	//Al final, cambiar el buffer
 	glutSwapBuffers();
 }
 
-void CMundo::OnTimer(int value)
-{	
-	// Pasar datos al bot y aplicar su accion
+void CMundoCliente::OnTimer(int value)
+{
+	// P4: leer el estado del juego que envia el servidor
+	char cad[200];
+	int n = read(fd_coord, cad, sizeof(cad));
+	if (n <= 0) exit(0);    // el servidor ha terminado -> salimos
+
+	// P4: actualizar los atributos con los datos recibidos
+	sscanf(cad,"%f %f %f %f %f %f %f %f %f %f %d %d",
+		&esfera.centro.x, &esfera.centro.y,
+		&jugador1.x1, &jugador1.y1, &jugador1.x2, &jugador1.y2,
+		&jugador2.x1, &jugador2.y1, &jugador2.x2, &jugador2.y2,
+		&puntos1, &puntos2);
+
+	// Bot (p3): pasar datos al bot y aplicar su accion
 	pMemC->esfera = esfera;
 	pMemC->raqueta1 = jugador1;
 	if (pMemC->accion == 1)
@@ -138,79 +141,18 @@ void CMundo::OnTimer(int value)
 	else if (pMemC->accion == -1)
 		OnKeyboardDown('s', 0, 0);
 	else
-		jugador1.velocidad.y = 0;
-		
-	jugador1.Mueve(0.025f);
-	jugador2.Mueve(0.025f);
-	esfera.Mueve(0.025f);
-	int i;
-	for(i=0;i<paredes.size();i++)
-	{
-		paredes[i].Rebota(esfera);
-		paredes[i].Rebota(jugador1);
-		paredes[i].Rebota(jugador2);
-	}
-
-	jugador1.Rebota(esfera);
-	jugador2.Rebota(esfera);
-	if(fondo_izq.Rebota(esfera))
-	{
-		esfera.centro.x=0;
-		esfera.centro.y=rand()/(float)RAND_MAX;
-		esfera.velocidad.x=2+2*rand()/(float)RAND_MAX;
-		esfera.velocidad.y=2+2*rand()/(float)RAND_MAX;
-		puntos2++;
-		if (fd_logger >= 0) {
-    char cad[100];
-    snprintf(cad, sizeof(cad),
-             "Jugador 2 marca 1 punto, lleva un total de %d puntos.\n", puntos2);
-    write(fd_logger, cad, strlen(cad));
-}
-	}
-
-	if(fondo_dcho.Rebota(esfera))
-	{
-		esfera.centro.x=0;
-		esfera.centro.y=rand()/(float)RAND_MAX;
-		esfera.velocidad.x=-2-2*rand()/(float)RAND_MAX;
-		esfera.velocidad.y=-2-2*rand()/(float)RAND_MAX;
-		puntos1++;
-		if (fd_logger >= 0) {
-    char cad[100];
-    snprintf(cad, sizeof(cad),
-             "Jugador 1 marca 1 punto, lleva un total de %d puntos.\n", puntos1);
-    write(fd_logger, cad, strlen(cad));
-    
+		OnKeyboardDown('x', 0, 0);   // parar raqueta
 }
 
-if(puntos1>=3 || puntos2>=3)
+void CMundoCliente::OnKeyboardDown(unsigned char key, int x, int y)
 {
-char mensaje_fin[256];
-sprintf(mensaje_fin, "Fin de la partida");
-write(fd_logger, mensaje_fin, strlen(mensaje_fin));
-close(fd_logger);
-exit(0);
-
-	}
-
-}
+	// P4: enviar la tecla pulsada al servidor
+	char cad[100];
+	sprintf(cad, "%c", key);
+	write(fd_teclas, cad, strlen(cad)+1);
 }
 
-void CMundo::OnKeyboardDown(unsigned char key, int x, int y)
-{
-	switch(key)
-	{
-	case 's':jugador1.velocidad.y=-4;break;
-	case 'w':jugador1.velocidad.y=4;break;
-	case 'l':jugador2.velocidad.y=-4;break;
-	case 'o':jugador2.velocidad.y=4;break;
-
-
-
-	}
-}
-
-void CMundo::Init()
+void CMundoCliente::Init()
 {
 	Plano p;
 //pared inferior
@@ -240,7 +182,8 @@ void CMundo::Init()
 	jugador2.g=0;
 	jugador2.x1=6;jugador2.y1=-1;
 	jugador2.x2=6;jugador2.y2=1;
-	// Fichero proyectado en memoria para comunicar con el bot
+
+	// Fichero proyectado en memoria para comunicar con el bot (p3)
 	int fdmem = open("/tmp/datosBot.txt", O_RDWR | O_CREAT | O_TRUNC, 0666);
 	if (fdmem < 0) {
 		perror("No puede crearse el fichero de memoria compartida");
@@ -255,5 +198,19 @@ void CMundo::Init()
 		exit(1);
 	}
 	pMemC->accion = 0;
-}
 
+	// P4: abrir la FIFO de coordenadas en lectura (la crea el servidor)
+	fd_coord = open(FIFO_COORD, O_RDONLY);
+	if (fd_coord < 0) {
+		perror("No se pudo abrir la FIFO de coordenadas (esta el servidor en ejecucion?)");
+		exit(1);
+	}
+
+	// P4: crear la FIFO de teclas y abrirla en escritura
+	mkfifo(FIFO_TECLAS, 0666);
+	fd_teclas = open(FIFO_TECLAS, O_WRONLY);
+	if (fd_teclas < 0) {
+		perror("No se pudo abrir la FIFO de teclas");
+		exit(1);
+	}
+}
