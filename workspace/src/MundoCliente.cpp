@@ -9,14 +9,28 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <signal.h>
 
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
 
-#define FIFO_COORD  "/tmp/FIFO_COORD"
-#define FIFO_TECLAS "/tmp/FIFO_TECLAS"
+// P5: IP y puerto del servidor (deben coincidir con los del servidor)
+#define IP_SERVIDOR "127.0.0.1"
+#define PUERTO      12000
+
+// Recibe exactamente 'len' bytes (TCP puede partir los mensajes)
+static int RecibeTodo(Socket& s, char* buf, int len)
+{
+	int total = 0;
+	while (total < len) {
+		int n = s.Receive(buf + total, len - total);
+		if (n <= 0) return n;
+		total += n;
+	}
+	return total;
+}
 
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
@@ -31,9 +45,7 @@ CMundoCliente::CMundoCliente()
 
 CMundoCliente::~CMundoCliente()
 {
-	close(fd_coord);                              // P4
-	close(fd_teclas);                             // P4
-	unlink(FIFO_TECLAS);                          // P4
+	s_comunicacion.Close();                       // P5
 	munmap(pMemC, sizeof(DatosMemCompartida));
 }
 
@@ -121,12 +133,13 @@ void CMundoCliente::OnDraw()
 
 void CMundoCliente::OnTimer(int value)
 {
-	// P4: leer el estado del juego que envia el servidor
+	// P5 (5): recibir las coordenadas por el socket
 	char cad[200];
-	int n = read(fd_coord, cad, sizeof(cad));
-	if (n <= 0) exit(0);    // el servidor ha terminado -> salimos
+	if (RecibeTodo(s_comunicacion, cad, sizeof(cad)) <= 0) {
+		printf("El servidor se ha desconectado\n");
+		exit(0);
+	}
 
-	// P4: actualizar los atributos con los datos recibidos
 	sscanf(cad,"%f %f %f %f %f %f %f %f %f %f %d %d",
 		&esfera.centro.x, &esfera.centro.y,
 		&jugador1.x1, &jugador1.y1, &jugador1.x2, &jugador1.y2,
@@ -146,10 +159,9 @@ void CMundoCliente::OnTimer(int value)
 
 void CMundoCliente::OnKeyboardDown(unsigned char key, int x, int y)
 {
-	// P4: enviar la tecla pulsada al servidor
-	char cad[100];
-	sprintf(cad, "%c", key);
-	write(fd_teclas, cad, strlen(cad)+1);
+	// P5 (6): enviar la tecla por el socket
+	char c = key;
+	s_comunicacion.Send(&c, 1);
 }
 
 void CMundoCliente::Init()
@@ -199,18 +211,24 @@ void CMundoCliente::Init()
 	}
 	pMemC->accion = 0;
 
-	// P4: abrir la FIFO de coordenadas en lectura (la crea el servidor)
-	fd_coord = open(FIFO_COORD, O_RDONLY);
-	if (fd_coord < 0) {
-		perror("No se pudo abrir la FIFO de coordenadas (esta el servidor en ejecucion?)");
+	signal(SIGPIPE, SIG_IGN);
+
+	// P5 (2): pedir el nombre por teclado
+	char nombre[100];
+	memset(nombre, 0, sizeof(nombre));
+	printf("Introduce tu nombre: ");
+	fflush(stdout);
+	if (fgets(nombre, sizeof(nombre), stdin) == NULL)
+		strcpy(nombre, "Anonimo");
+	nombre[strcspn(nombre, "\n")] = '\0';
+
+	// P5 (3): conectarse a la IP y puerto del servidor
+	char ip[] = IP_SERVIDOR;
+	if (s_comunicacion.Connect(ip, PUERTO) < 0) {
+		printf("No se pudo conectar con el servidor %s:%d (esta en marcha?)\n", ip, PUERTO);
 		exit(1);
 	}
 
-	// P4: crear la FIFO de teclas y abrirla en escritura
-	mkfifo(FIFO_TECLAS, 0666);
-	fd_teclas = open(FIFO_TECLAS, O_WRONLY);
-	if (fd_teclas < 0) {
-		perror("No se pudo abrir la FIFO de teclas");
-		exit(1);
-	}
+	// P5 (4): enviar el nombre
+	s_comunicacion.Send(nombre, sizeof(nombre));
 }

@@ -9,17 +9,33 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <signal.h>
 
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <pthread.h>
 
-#define FIFO_COORD  "/tmp/FIFO_COORD"
-#define FIFO_TECLAS "/tmp/FIFO_TECLAS"
+// P5: IP y puerto del servidor
+// Para probar en la misma maquina: "127.0.0.1"
+// Para probar en parejas: la IP de esta maquina (ver con ifconfig)
+#define IP_SERVIDOR "127.0.0.1"
+#define PUERTO      12000
+
+// Recibe exactamente 'len' bytes (TCP puede partir los mensajes)
+static int RecibeTodo(Socket& s, char* buf, int len)
+{
+	int total = 0;
+	while (total < len) {
+		int n = s.Receive(buf + total, len - total);
+		if (n <= 0) return n;
+		total += n;
+	}
+	return total;
+}
 
 //////////////////////////////////////////////////////////////////////
-// P4: hilo que recibe las teclas del cliente
+// Hilo que recibe las teclas del cliente
 //////////////////////////////////////////////////////////////////////
 
 void* hilo_comandos(void* d)
@@ -31,17 +47,13 @@ void* hilo_comandos(void* d)
 
 void CMundoServidor::RecibeComandosJugador()
 {
-	// La FIFO de teclas la crea el cliente: esperamos hasta que exista
-	while((fd_teclas=open(FIFO_TECLAS,O_RDONLY))<0)
-		usleep(100000);
-
 	while (1) {
-		usleep(10);
-		char cad[100];
-		int n=read(fd_teclas, cad, sizeof(cad));
-		if(n<=0) break;            // el cliente ha cerrado la tuberia
-		unsigned char key;
-		sscanf(cad,"%c",&key);
+		char key;
+		int n = s_comunicacion.Receive(&key, 1);   // P5: tecla por el socket
+		if (n <= 0) {
+			printf("El cliente se ha desconectado\n");
+			break;
+		}
 		if(key=='s')jugador1.velocidad.y=-4;
 		if(key=='w')jugador1.velocidad.y=4;
 		if(key=='x')jugador1.velocidad.y=0;   // parada (la usa el bot)
@@ -66,9 +78,8 @@ CMundoServidor::~CMundoServidor()
 {
 	if (fd_logger >= 0)
 		close(fd_logger);
-	close(fd_coord);        // P4
-	unlink(FIFO_COORD);     // P4
-	close(fd_teclas);       // P4
+	s_comunicacion.Close();     // P5
+	s_conexion.Close();         // P5
 }
 
 void CMundoServidor::InitGL()
@@ -203,17 +214,18 @@ void CMundoServidor::OnTimer(int value)
 		}
 	}
 
-	// P4: enviar el estado del juego al cliente
+	// P5: enviar el estado del juego al cliente por el socket (6)
 	char cad[200];
+	memset(cad, 0, sizeof(cad));
 	sprintf(cad,"%f %f %f %f %f %f %f %f %f %f %d %d",
 		esfera.centro.x, esfera.centro.y,
 		jugador1.x1, jugador1.y1, jugador1.x2, jugador1.y2,
 		jugador2.x1, jugador2.y1, jugador2.x2, jugador2.y2,
 		puntos1, puntos2);
-	write(fd_coord, cad, sizeof(cad));
+	s_comunicacion.Send(cad, sizeof(cad));
 
 	// Fin de partida
-	if(puntos1>=3 || puntos2>=3)
+	if(puntos1>=5 || puntos2>=5)
 	{
 		if (fd_logger >= 0) {
 			char mensaje_fin[256];
@@ -265,15 +277,31 @@ void CMundoServidor::Init()
 	jugador2.g=0;
 	jugador2.x1=6;jugador2.y1=-1;
 	jugador2.x2=6;jugador2.y2=1;
+//cambios P5
+	// Si el cliente se cae, que el servidor no muera al hacer Send
+	signal(SIGPIPE, SIG_IGN);
 
-	// P4: crear la FIFO servidor -> cliente y abrirla en escritura
-	mkfifo(FIFO_COORD, 0666);
-	fd_coord = open(FIFO_COORD, O_WRONLY);   // se bloquea hasta que arranque el cliente
-	if (fd_coord < 0) {
-		perror("No se pudo abrir la FIFO de coordenadas");
+	// P5 (2): enlazar el socket de conexion a la IP y puerto
+	char ip[] = IP_SERVIDOR;
+	if (s_conexion.InitServer(ip, PUERTO) < 0) {
+		printf("Error al iniciar el servidor en %s:%d\n", ip, PUERTO);
 		exit(1);
 	}
 
-	// P4: hilo que recibe las teclas del cliente
+	// P5 (3, 4): esperar a que se conecte un cliente
+	printf("Servidor escuchando en %s:%d. Esperando cliente...\n", ip, PUERTO);
+	s_comunicacion = s_conexion.Accept();
+
+	// P5 (5): recibir el nombre del cliente e imprimirlo por pantalla
+	char nombre[100];
+	if (RecibeTodo(s_comunicacion, nombre, sizeof(nombre)) <= 0) {
+		printf("Error al recibir el nombre del cliente\n");
+		exit(1);
+	}
+	nombre[sizeof(nombre)-1] = '\0';
+	printf("Cliente conectado: %s\n", nombre);
+
+	// P5 (7): hilo que recibe las teclas por el socket
 	pthread_create(&thid1, NULL, hilo_comandos, this);
 }
+

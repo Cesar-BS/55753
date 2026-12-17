@@ -1,20 +1,15 @@
 // MundoServidor.h: interface for the CMundoServidor class.
-//
 //////////////////////////////////////////////////////////////////////
 
-#if !defined(AFX_MUNDO_H__9510340A_3D75_485F_93DC_302A43B8039A__INCLUDED_)
-#define AFX_MUNDO_H__9510340A_3D75_485F_93DC_302A43B8039A__INCLUDED_
+#if !defined(_MUNDO_SERVIDOR_H_)
+#define _MUNDO_SERVIDOR_H_
 
 #include <vector>
+#include <pthread.h>
 #include "Plano.h"
-
-#if _MSC_VER > 1000
-#pragma once
-#endif // _MSC_VER > 1000
-
 #include "Esfera.h"
 #include "Raqueta.h"
-#include <pthread.h>
+#include "Socket.h"
 
 class CMundoServidor  
 {
@@ -37,12 +32,13 @@ public:
 
 	int puntos1;
 	int puntos2;
-	int fd_logger;
-	
-	int fd_coord;
-	int fd_teclas;
-	pthread_t thid1;
-	void RecibeComandosJugador(); 
-};	
 
-#endif // !defined(AFX_MUNDO_H__9510340A_3D75_485F_93DC_302A43B8039A__INCLUDED_)
+	int fd_logger;               // FIFO hacia el logger (p2)
+
+	Socket s_conexion;             // P5: socket de conexion
+	Socket s_comunicacion;         // P5: socket de comunicacion con el cliente
+	pthread_t thid1;             // P4: hilo que recibe las teclas
+	void RecibeComandosJugador();// P4
+};
+
+#endif // !defined(_MUNDO_SERVIDOR_H_)

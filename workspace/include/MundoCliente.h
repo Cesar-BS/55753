@@ -9,6 +9,7 @@
 #include "Esfera.h"
 #include "Raqueta.h"
 #include "DatosMemCompartida.h"
+#include "Socket.h"
 
 class CMundoCliente  
 {
@@ -32,10 +33,9 @@ public:
 	int puntos1;
 	int puntos2;
 
-	DatosMemCompartida* pMemC;   // memoria compartida con el bot (p3)
+	DatosMemCompartida* pMemC;     // memoria compartida con el bot (p3)
 
-	int fd_coord;                // P4: FIFO servidor -> cliente
-	int fd_teclas;               // P4: FIFO cliente -> servidor
+	Socket s_comunicacion;         // P5 (1): socket de comunicacion con el servidor
 };
 
 #endif // !defined(_MUNDO_CLIENTE_H_)
